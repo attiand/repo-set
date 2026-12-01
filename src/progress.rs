@@ -1,6 +1,7 @@
+use anstyle_progress::{TermProgress, supports_term_progress};
 use console::{Term, style};
 use crossbeam_channel::Receiver;
-use std::io;
+use std::io::{self, Write};
 use std::thread::{self, JoinHandle};
 
 /// Progress events emitted by worker threads. Each worker owns a `slot`, so the
@@ -25,16 +26,23 @@ pub enum Update {
 }
 
 /// Spawn a writer that renders a summary line plus one live line per worker.
-/// Failures are printed as permanent lines above the live block.
+/// Failures are printed as permanent lines above the live block. When
+/// `term_progress` is true and the terminal supports OSC 9;4, terminal progress
+/// bar sequences are emitted alongside the text output.
 pub fn create_writer(
     receiver: Receiver<Update>,
     total: usize,
     workers: usize,
     action: &'static str,
+    term_progress: bool,
 ) -> JoinHandle<io::Result<()>> {
     thread::spawn(move || -> io::Result<()> {
-        let term = Term::stdout();
+        let mut term = Term::stdout();
+        let emit_progress = term_progress && total > 0 && supports_term_progress(term.is_term());
         term.hide_cursor()?;
+        if emit_progress {
+            write_term_progress(&mut term, format_term_progress(0, total, 0))?;
+        }
 
         // Per-slot (label, repo) of the repo a worker is currently handling.
         let mut slots: Vec<Option<(&'static str, String)>> = vec![None; workers];
@@ -45,6 +53,7 @@ pub fn create_writer(
 
         for update in receiver {
             let mut permanent = None;
+            let mut finished = false;
 
             match update {
                 Update::Start { slot, label, repo } => {
@@ -54,6 +63,7 @@ pub fn create_writer(
                 }
                 Update::Finish { slot, error } => {
                     done += 1;
+                    finished = true;
                     if let Some(err) = error {
                         failed += 1;
                         permanent = Some(format!(
@@ -87,9 +97,15 @@ pub fn create_writer(
                 term.write_line(&line)?;
             }
             height = draw(&term, action, total, done, &slots)?;
+            if emit_progress && finished {
+                write_term_progress(&mut term, format_term_progress(done, total, failed))?;
+            }
         }
 
         term.clear_last_lines(height)?;
+        if emit_progress {
+            write_term_progress(&mut term, TermProgress::remove())?;
+        }
         term.show_cursor()?;
 
         let summary = if failed == 0 {
@@ -121,6 +137,24 @@ fn slot_repo<'a>(slots: &'a [Option<(&'static str, String)>], slot: usize) -> &'
         .unwrap_or("")
 }
 
+fn format_term_progress(done: usize, total: usize, failed: usize) -> TermProgress {
+    let percent = if total == 0 {
+        100
+    } else {
+        ((done as u64 * 100) / total as u64).min(100) as u8
+    };
+    if failed > 0 {
+        TermProgress::error().percent(percent)
+    } else {
+        TermProgress::start().percent(percent)
+    }
+}
+
+fn write_term_progress(term: &mut Term, progress: TermProgress) -> io::Result<()> {
+    write!(term, "{progress}")?;
+    term.flush()
+}
+
 /// Render the summary line plus one line per worker slot; returns the block height.
 fn draw(
     term: &Term,
@@ -146,4 +180,31 @@ fn draw(
     }
 
     Ok(active + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_term_progress;
+    use anstyle_progress::TermProgress;
+
+    #[test]
+    fn formats_osc_9_4_progress_sequences() {
+        assert_eq!(
+            format_term_progress(0, 4, 0).to_string(),
+            "\x1b]9;4;1;0\x1b\\"
+        );
+        assert_eq!(
+            format_term_progress(1, 4, 0).to_string(),
+            "\x1b]9;4;1;25\x1b\\"
+        );
+        assert_eq!(
+            format_term_progress(2, 4, 1).to_string(),
+            "\x1b]9;4;2;50\x1b\\"
+        );
+        assert_eq!(
+            format_term_progress(4, 4, 0).to_string(),
+            "\x1b]9;4;1;100\x1b\\"
+        );
+        assert_eq!(TermProgress::remove().to_string(), "\x1b]9;4;0;\x1b\\");
+    }
 }

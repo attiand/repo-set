@@ -1,0 +1,139 @@
+{
+    // Use IntelliSense to learn about possible attributes.
+    // Hover to view descriptions of existing attributes.
+    // For more information, visit: https://go.microsoft.com/fwlink/?linkid=830387
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug unit tests in library 'repo_set'",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--no-run",
+                    "--lib",
+                    "--package=repo-set"
+                ],
+                "filter": {
+                    "name": "repo_set",
+                    "kind": "lib"
+                }
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug executable 'remote-repo'",
+            "cargo": {
+                "args": [
+                    "build",
+                    "--bin=remote-repo",
+                    "--package=repo-set"
+                ],
+                "filter": {
+                    "name": "remote-repo",
+                    "kind": "bin"
+                }
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug unit tests in executable 'remote-repo'",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--no-run",
+                    "--bin=remote-repo",
+                    "--package=repo-set"
+                ],
+                "filter": {
+                    "name": "remote-repo",
+                    "kind": "bin"
+                }
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug executable 'repo-set'",
+            "cargo": {
+                "args": [
+                    "build",
+                    "--bin=repo-set",
+                    "--package=repo-set"
+                ],
+                "filter": {
+                    "name": "repo-set",
+                    "kind": "bin"
+                }
+            },
+            "args": ["clone"],
+            "cwd": "/home/maan0496/repos/nya"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug unit tests in executable 'repo-set'",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--no-run",
+                    "--bin=repo-set",
+                    "--package=repo-set"
+                ],
+                "filter": {
+                    "name": "repo-set",
+                    "kind": "bin"
+                }
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug integration test 'remote_repo'",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--no-run",
+                    "--test=remote_repo",
+                    "--package=repo-set"
+                ],
+                "filter": {
+                    "name": "remote_repo",
+                    "kind": "test"
+                }
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "type": "lldb",
+            "request": "launch",
+            "name": "Debug integration test 'repo_set'",
+            "cargo": {
+                "args": [
+                    "test",
+                    "--no-run",
+                    "--test=repo_set",
+                    "--package=repo-set"
+                ],
+                "filter": {
+                    "name": "repo_set",
+                    "kind": "test"
+                }
+            },
+            "args": [],
+            "cwd": "${workspaceFolder}"
+        }
+    ]
+}
