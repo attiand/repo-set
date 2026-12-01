@@ -106,6 +106,12 @@ enum Commands {
         #[arg(long, default_value_t = false)]
         show_current: bool,
     },
+    /// Switch to a branch in all local repositories that have it
+    Switch {
+        /// Branch name to switch to
+        #[arg(value_name = "BRANCH")]
+        branch: String,
+    },
     /// Reset all local repositories, discarding local changes
     #[clap(alias = "r")]
     Reset {
@@ -377,6 +383,48 @@ fn run(cli: &Cli) -> Result<()> {
         Commands::Branch {
             show_current: false,
         } => status::branches(&local, &cli.root)?,
+        Commands::Switch { branch } => {
+            let local_repos = local.repos(&cli.root)?;
+
+            let (sender, receiver) = unbounded::<progress::Update>();
+
+            let workers = pool::worker_count(cli.threads, local_repos.len());
+            let consumer =
+                progress::create_writer(receiver, local_repos.len(), workers, "Switching");
+
+            pool::for_each_io(&local_repos, cli.threads, |slot, r| {
+                let mut dest = cli.root.clone();
+                dest.push(r);
+
+                let switchable = local.should_switch(dest.as_path(), branch);
+                let skip = matches!(switchable, Ok(false));
+                let label = if skip { "Skipping" } else { "Switching" };
+
+                sender
+                    .send(progress::Update::Start {
+                        slot,
+                        label,
+                        repo: r.to_string(),
+                    })
+                    .unwrap();
+
+                let error = match switchable {
+                    Ok(false) => None,
+                    Ok(true) => local
+                        .switch(dest.as_path(), branch)
+                        .err()
+                        .map(|e| format!("{e:#}")),
+                    Err(e) => Some(format!("{e:#}")),
+                };
+
+                sender
+                    .send(progress::Update::Finish { slot, error })
+                    .unwrap();
+            });
+
+            drop(sender); // close the channel so the progress writer finishes
+            consumer.join().unwrap()?;
+        }
         Commands::Reset { hard: _, commit } => {
             let local_repos = local.repos(&cli.root)?;
 
@@ -647,6 +695,16 @@ mod tests {
                 cli.command,
                 Commands::Branch { show_current: true }
             ));
+        }
+    }
+
+    #[test]
+    fn switch_requires_branch_argument() {
+        assert!(Cli::try_parse_from(["repo-set", "switch"]).is_err());
+        let cli = Cli::try_parse_from(["repo-set", "switch", "feature/demo"]).unwrap();
+        match cli.command {
+            Commands::Switch { branch } => assert_eq!(branch, "feature/demo"),
+            _ => panic!("expected switch command"),
         }
     }
 }

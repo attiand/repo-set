@@ -1,6 +1,7 @@
-use anyhow::Context;
+use anyhow::{Context, anyhow};
 use git2::Repository;
 use repo_set::config::RepositoryFilter;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
@@ -289,6 +290,142 @@ impl<'a> Local<'a> {
             .strip_prefix(b"refs/heads/")
             .map(|name| String::from_utf8_lossy(name).into_owned()))
     }
+
+    /// Whether `switch` has work to do for `branch` in `dst`: true when a
+    /// matching local or remote branch exists and is not already checked out.
+    pub fn should_switch(&self, dst: &Path, branch: &str) -> anyhow::Result<bool> {
+        let repo = open_repository(dst)?;
+        match resolve_switch_target(&repo, branch)? {
+            SwitchTarget::AlreadyCurrent | SwitchTarget::Missing => Ok(false),
+            SwitchTarget::Local | SwitchTarget::Remote(_) => Ok(true),
+        }
+    }
+
+    /// Switch `dst` to `branch`, creating a local tracking branch when only a
+    /// matching remote branch exists. Returns `Ok(false)` without error when
+    /// already on `branch` or when neither a local nor remote branch exists.
+    pub fn switch(&self, dst: &Path, branch: &str) -> anyhow::Result<bool> {
+        if self.debug {
+            repo_set::debug::log(
+                self.root,
+                &format!("[debug] switch {} {}", branch, dst.display()),
+            )?;
+        }
+
+        let repo = open_repository(dst)?;
+        match resolve_switch_target(&repo, branch)? {
+            SwitchTarget::AlreadyCurrent | SwitchTarget::Missing => Ok(false),
+            SwitchTarget::Local => {
+                let target_ref = format!("refs/heads/{branch}");
+                let target_commit = repo
+                    .find_branch(branch, git2::BranchType::Local)?
+                    .get()
+                    .peel_to_commit()?;
+                checkout_commit(&repo, &target_commit)?;
+                repo.set_head(&target_ref)?;
+                Ok(true)
+            }
+            SwitchTarget::Remote(remote_branch_name) => {
+                let target_commit = repo
+                    .find_branch(&remote_branch_name, git2::BranchType::Remote)?
+                    .get()
+                    .peel_to_commit()?;
+                checkout_commit(&repo, &target_commit)?;
+                let mut local_branch = repo.branch(branch, &target_commit, false)?;
+                local_branch.set_upstream(Some(&remote_branch_name))?;
+                repo.set_head(&format!("refs/heads/{branch}"))?;
+                Ok(true)
+            }
+        }
+    }
+}
+
+enum SwitchTarget {
+    AlreadyCurrent,
+    Missing,
+    Local,
+    Remote(String),
+}
+
+fn resolve_switch_target(repo: &Repository, branch: &str) -> anyhow::Result<SwitchTarget> {
+    if let Ok(local_branch) = repo.find_branch(branch, git2::BranchType::Local) {
+        return Ok(if local_branch.is_head() {
+            SwitchTarget::AlreadyCurrent
+        } else {
+            SwitchTarget::Local
+        });
+    }
+
+    let mut remote_matches = Vec::new();
+    for remote_bytes in repo.remotes()?.iter_bytes() {
+        let Ok(remote_name) = std::str::from_utf8(remote_bytes) else {
+            continue;
+        };
+        let candidate = format!("{remote_name}/{branch}");
+        if let Ok(remote_branch) = repo.find_branch(&candidate, git2::BranchType::Remote)
+            && remote_branch.get().symbolic_target_bytes().is_none()
+        {
+            remote_matches.push(candidate);
+        }
+    }
+
+    match remote_matches.len() {
+        0 => Ok(SwitchTarget::Missing),
+        1 => Ok(SwitchTarget::Remote(remote_matches.pop().unwrap())),
+        _ => Err(anyhow!(
+            "branch '{}' exists on multiple remotes: {}",
+            branch,
+            remote_matches.join(", ")
+        )),
+    }
+}
+
+fn checkout_commit(repo: &Repository, target: &git2::Commit) -> anyhow::Result<()> {
+    let target_tree = target.tree()?;
+    if let Ok(head) = repo.head()
+        && let Ok(current_tree) = head.peel_to_tree()
+    {
+        let conflicts = local_changes_in_diff(repo, &current_tree, &target_tree)?;
+        if !conflicts.is_empty() {
+            return Err(anyhow!(
+                "local changes to {} would be overwritten by switch, commit or stash them first",
+                conflicts.join(", ")
+            ));
+        }
+    }
+    repo.checkout_tree(
+        target.as_object(),
+        Some(git2::build::CheckoutBuilder::new().safe()),
+    )?;
+    Ok(())
+}
+
+/// Paths changed between `from` and `to` that have staged, unstaged or untracked
+/// local changes; ignored files may be overwritten.
+fn local_changes_in_diff(
+    repo: &Repository,
+    from: &git2::Tree,
+    to: &git2::Tree,
+) -> anyhow::Result<Vec<String>> {
+    let diff = repo.diff_tree_to_tree(Some(from), Some(to), None)?;
+    let paths: BTreeSet<&Path> = diff
+        .deltas()
+        .flat_map(|delta| [delta.old_file().path(), delta.new_file().path()])
+        .flatten()
+        .collect();
+
+    let mut changed = Vec::new();
+    for path in paths {
+        let status = match repo.status_file(path) {
+            Ok(status) => status,
+            Err(error) if error.code() == git2::ErrorCode::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if !status.is_empty() && !status.is_ignored() {
+            changed.push(path.to_string_lossy().into_owned());
+        }
+    }
+    Ok(changed)
 }
 
 fn open_repository(dst: &Path) -> anyhow::Result<Repository> {

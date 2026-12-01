@@ -441,3 +441,179 @@ fn branch_show_current_prints_only_checked_out_branch() {
         "\x1b[1mdetached\x1b[0m:\n\x1b[1mzeta\x1b[0m: \x1b[32mdev\x1b[0m\n\x1b[1mbeta\x1b[0m: \x1b[32mfeature/demo\x1b[0m\n\x1b[1malpha\x1b[0m: \x1b[32mmain\x1b[0m\n\x1b[1mempty\x1b[0m: \x1b[32mmain\x1b[0m\n"
     );
 }
+
+fn commit_files(
+    repo: &git2::Repository,
+    ref_name: Option<&str>,
+    parent: Option<&git2::Commit>,
+    files: &[(&str, &str)],
+    message: &str,
+) -> git2::Oid {
+    let mut tree_builder = match parent {
+        Some(parent) => repo.treebuilder(Some(&parent.tree().unwrap())).unwrap(),
+        None => repo.treebuilder(None).unwrap(),
+    };
+    for (name, content) in files {
+        let blob = repo.blob(content.as_bytes()).unwrap();
+        tree_builder.insert(name, blob, 0o100644).unwrap();
+    }
+    let tree = repo.find_tree(tree_builder.write().unwrap()).unwrap();
+    let signature = git2::Signature::now("Test", "test@example.com").unwrap();
+    let parents: Vec<&git2::Commit> = parent.into_iter().collect();
+    repo.commit(ref_name, &signature, &signature, message, &tree, &parents)
+        .unwrap()
+}
+
+#[test]
+fn switch_switches_local_and_remote_branches_and_skips_missing() {
+    let fixture = Fixture::new();
+
+    // Local branch with distinct content.
+    let local_path = create_repo_with_branches(&fixture.0, "local-only", &[]);
+    let local_repo = git2::Repository::open(&local_path).unwrap();
+    let main_commit = local_repo.head().unwrap().peel_to_commit().unwrap();
+    let feature_oid = commit_files(
+        &local_repo,
+        Some("refs/heads/feature"),
+        Some(&main_commit),
+        &[("file", "local-feature")],
+        "feature commit",
+    );
+
+    // Remote-only branch on origin.
+    let remote_path = create_repo_with_branches(&fixture.0, "remote-only", &[]);
+    let remote_repo = git2::Repository::open(&remote_path).unwrap();
+    remote_repo.remote("origin", "unused").unwrap();
+    let main_commit = remote_repo.head().unwrap().peel_to_commit().unwrap();
+    let remote_feature_oid = commit_files(
+        &remote_repo,
+        None,
+        Some(&main_commit),
+        &[("file", "remote-feature")],
+        "remote feature commit",
+    );
+    remote_repo
+        .reference(
+            "refs/remotes/origin/feature",
+            remote_feature_oid,
+            true,
+            "remote branch",
+        )
+        .unwrap();
+
+    // Repo without local or remote `feature`.
+    let missing_path = create_repo_with_branches(&fixture.0, "missing", &[]);
+
+    // Repo already checked out on `feature`.
+    let already_path = create_repo_with_branches(&fixture.0, "already", &["feature"]);
+    let already_repo = git2::Repository::open(&already_path).unwrap();
+    already_repo.set_head("refs/heads/feature").unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_repo-set"))
+        .current_dir(&fixture.0)
+        .args(["switch", "feature"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(!stdout.contains("Failed"), "{stdout}");
+
+    assert_eq!(local_repo.head().unwrap().shorthand().unwrap(), "feature");
+    assert_eq!(local_repo.head().unwrap().target(), Some(feature_oid));
+    assert_eq!(
+        fs::read_to_string(local_path.join("file")).unwrap(),
+        "local-feature"
+    );
+
+    assert_eq!(remote_repo.head().unwrap().shorthand().unwrap(), "feature");
+    assert_eq!(
+        remote_repo.head().unwrap().target(),
+        Some(remote_feature_oid)
+    );
+    assert_eq!(
+        fs::read_to_string(remote_path.join("file")).unwrap(),
+        "remote-feature"
+    );
+    let tracked = remote_repo
+        .find_branch("feature", git2::BranchType::Local)
+        .unwrap()
+        .upstream()
+        .unwrap();
+    assert_eq!(tracked.name().unwrap(), Some("origin/feature"));
+
+    let missing_repo = git2::Repository::open(&missing_path).unwrap();
+    assert_eq!(missing_repo.head().unwrap().shorthand().unwrap(), "main");
+    assert!(
+        missing_repo
+            .find_branch("feature", git2::BranchType::Local)
+            .is_err()
+    );
+
+    assert_eq!(already_repo.head().unwrap().shorthand().unwrap(), "feature");
+}
+
+#[test]
+fn switch_protects_conflicting_changes_and_preserves_unrelated_changes() {
+    let fixture = Fixture::new();
+
+    // Conflicting change on a remote-only branch must not create the local branch.
+    let conflict_path = create_repo_with_branches(&fixture.0, "conflict", &[]);
+    let conflict_repo = git2::Repository::open(&conflict_path).unwrap();
+    conflict_repo.remote("origin", "unused").unwrap();
+    let main_commit = conflict_repo.head().unwrap().peel_to_commit().unwrap();
+    let remote_oid = commit_files(
+        &conflict_repo,
+        None,
+        Some(&main_commit),
+        &[("file", "from-feature")],
+        "feature commit",
+    );
+    conflict_repo
+        .reference("refs/remotes/origin/feature", remote_oid, true, "remote")
+        .unwrap();
+    fs::write(conflict_path.join("file"), "local-edit").unwrap();
+
+    // Non-conflicting change on an unchanged file is preserved across switch.
+    let clean_path = create_repo_with_branches(&fixture.0, "clean", &[]);
+    let clean_repo = git2::Repository::open(&clean_path).unwrap();
+    let main_commit = clean_repo.head().unwrap().peel_to_commit().unwrap();
+    commit_files(
+        &clean_repo,
+        Some("refs/heads/feature"),
+        Some(&main_commit),
+        &[("other", "new-file")],
+        "add other",
+    );
+    fs::write(clean_path.join("file"), "kept-edit").unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_repo-set"))
+        .current_dir(&fixture.0)
+        .args(["switch", "feature"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("Failed"), "{stdout}");
+    assert!(stdout.contains("conflict"), "{stdout}");
+
+    assert_eq!(conflict_repo.head().unwrap().shorthand().unwrap(), "main");
+    assert!(
+        conflict_repo
+            .find_branch("feature", git2::BranchType::Local)
+            .is_err()
+    );
+    assert_eq!(
+        fs::read_to_string(conflict_path.join("file")).unwrap(),
+        "local-edit"
+    );
+
+    assert_eq!(clean_repo.head().unwrap().shorthand().unwrap(), "feature");
+    assert_eq!(
+        fs::read_to_string(clean_path.join("file")).unwrap(),
+        "kept-edit"
+    );
+    assert_eq!(
+        fs::read_to_string(clean_path.join("other")).unwrap(),
+        "new-file"
+    );
+}

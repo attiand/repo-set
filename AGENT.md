@@ -7,7 +7,7 @@ Guidance for AI coding agents working in this repository.
 The project produces two Rust CLI applications. Git operations use `git2` (libgit2), there should be no dependency on the `git` binary.
 CLI arguments are handled by Clap.
 
-`repo-set` manages a set of git repositories under a root directory. A single command (clone, pull, fetch, push, status, branch, reset, clean, stage, commit) operates on every
+`repo-set` manages a set of git repositories under a root directory. A single command (clone, pull, fetch, push, status, branch, switch, reset, clean, stage, commit) operates on every
 repository in the set. 
 
 `remote-repo` simply list or clone one or several remote Git repositories.

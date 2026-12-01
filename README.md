@@ -5,7 +5,7 @@ This project builds two binaries.
 ## repo-set
 
 `repo-set` manages a set of git repositories under a root directory.
-A single command (clone, pull, fetch, push, status, branch, reset, clean, stage, commit) operates on every repository in the set.
+A single command (clone, pull, fetch, push, status, branch, switch, reset, clean, stage, commit) operates on every repository in the set.
 
 `repo-set` reads the configuration file `.repo-set/config.toml` in the set root directory.
 

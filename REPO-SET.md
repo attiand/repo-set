@@ -39,6 +39,10 @@ Print git status for repos with dirty workspaces.
 
 List branches for each repo. Use `--show-current` to print only the current branch.
 
+## switch
+
+Switch all local repos to a branch. Silently skips repos without a matching local or remote branch.
+
 ## clean
 
 List or remove untracked files from the working tree.
