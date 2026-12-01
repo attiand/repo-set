@@ -181,7 +181,7 @@ fn main() -> Result<()> {
 
             let workers = pool::worker_count(cli.threads, repos.len());
             let (sender, receiver) = unbounded::<progress::Update>();
-            let consumer = progress::create_writer(receiver, repos.len(), workers, "Cloning");
+            let consumer = progress::create_writer(receiver, repos.len(), workers, "Cloning", true);
             let failures = Mutex::new(Vec::new());
 
             pool::for_each_io(&repos, cli.threads, |slot, repo| {

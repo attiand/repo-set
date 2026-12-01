@@ -218,7 +218,7 @@ fn run(cli: &Cli) -> Result<()> {
             let (sender, receiver) = unbounded::<progress::Update>();
 
             let workers = pool::worker_count(cli.threads, repos.len());
-            let consumer = progress::create_writer(receiver, repos.len(), workers, "Cloning");
+            let consumer = progress::create_writer(receiver, repos.len(), workers, "Cloning", true);
 
             pool::for_each_io(&repos, cli.threads, |slot, r| {
                 let mut dest = cli.root.clone();
@@ -266,7 +266,8 @@ fn run(cli: &Cli) -> Result<()> {
             let (sender, receiver) = unbounded::<progress::Update>();
 
             let workers = pool::worker_count(cli.threads, local_repos.len());
-            let consumer = progress::create_writer(receiver, local_repos.len(), workers, "Pulling");
+            let consumer =
+                progress::create_writer(receiver, local_repos.len(), workers, "Pulling", false);
 
             pool::for_each_io(&local_repos, cli.threads, |slot, r| {
                 let mut dest = cli.root.clone();
@@ -297,7 +298,7 @@ fn run(cli: &Cli) -> Result<()> {
 
             let workers = pool::worker_count(cli.threads, local_repos.len());
             let consumer =
-                progress::create_writer(receiver, local_repos.len(), workers, "Fetching");
+                progress::create_writer(receiver, local_repos.len(), workers, "Fetching", false);
 
             pool::for_each_io(&local_repos, cli.threads, |slot, r| {
                 let mut dest = cli.root.clone();
@@ -335,7 +336,8 @@ fn run(cli: &Cli) -> Result<()> {
 
             let (sender, receiver) = unbounded::<progress::Update>();
 
-            let consumer = progress::create_writer(receiver, local_repos.len(), 1, "Pushing");
+            let consumer =
+                progress::create_writer(receiver, local_repos.len(), 1, "Pushing", false);
 
             let mut pushed = false;
             for r in &local_repos {
@@ -390,7 +392,7 @@ fn run(cli: &Cli) -> Result<()> {
 
             let workers = pool::worker_count(cli.threads, local_repos.len());
             let consumer =
-                progress::create_writer(receiver, local_repos.len(), workers, "Switching");
+                progress::create_writer(receiver, local_repos.len(), workers, "Switching", false);
 
             pool::for_each_io(&local_repos, cli.threads, |slot, r| {
                 let mut dest = cli.root.clone();
@@ -432,7 +434,7 @@ fn run(cli: &Cli) -> Result<()> {
 
             let workers = pool::worker_count(cli.threads, local_repos.len());
             let consumer =
-                progress::create_writer(receiver, local_repos.len(), workers, "Resetting");
+                progress::create_writer(receiver, local_repos.len(), workers, "Resetting", false);
 
             pool::for_each_io(&local_repos, cli.threads, |slot, r| {
                 let mut dest = cli.root.clone();
@@ -467,7 +469,7 @@ fn run(cli: &Cli) -> Result<()> {
 
             let workers = pool::worker_count(cli.threads, local_repos.len());
             let consumer =
-                progress::create_writer(receiver, local_repos.len(), workers, "Cleaning");
+                progress::create_writer(receiver, local_repos.len(), workers, "Cleaning", false);
 
             pool::for_each_io(&local_repos, cli.threads, |slot, r| {
                 let mut dest = cli.root.clone();
@@ -497,7 +499,8 @@ fn run(cli: &Cli) -> Result<()> {
             let (sender, receiver) = unbounded::<progress::Update>();
 
             let workers = pool::worker_count(cli.threads, local_repos.len());
-            let consumer = progress::create_writer(receiver, local_repos.len(), workers, "Staging");
+            let consumer =
+                progress::create_writer(receiver, local_repos.len(), workers, "Staging", false);
 
             pool::for_each_io(&local_repos, cli.threads, |slot, r| {
                 let mut dest = cli.root.clone();
@@ -539,7 +542,7 @@ fn run(cli: &Cli) -> Result<()> {
 
             let workers = pool::worker_count(cli.threads, local_repos.len());
             let consumer =
-                progress::create_writer(receiver, local_repos.len(), workers, "Committing");
+                progress::create_writer(receiver, local_repos.len(), workers, "Committing", false);
 
             pool::for_each_io(&local_repos, cli.threads, |slot, r| {
                 let mut dest = cli.root.clone();
