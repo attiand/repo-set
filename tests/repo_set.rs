@@ -309,3 +309,135 @@ fn init_reports_directory_creation_errors() {
             .contains("Failed to create")
     );
 }
+
+fn create_repo_with_branches(
+    root: &std::path::Path,
+    name: &str,
+    extra_branches: &[&str],
+) -> PathBuf {
+    fs::create_dir_all(root.join(".repo-set")).unwrap();
+    fs::write(
+        root.join(".repo-set/config.toml"),
+        "remote.url = 'unused'\nremote.list.cmd = ['unused']\n",
+    )
+    .unwrap();
+    let path = root.join(name);
+    let mut opts = git2::RepositoryInitOptions::new();
+    opts.initial_head("main");
+    let repo = git2::Repository::init_opts(&path, &opts).unwrap();
+    fs::write(path.join("file"), "content").unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(std::path::Path::new("file")).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("Test", "test@example.com").unwrap();
+    let commit_id = repo
+        .commit(Some("HEAD"), &signature, &signature, "initial", &tree, &[])
+        .unwrap();
+    let commit = repo.find_commit(commit_id).unwrap();
+    for branch in extra_branches {
+        repo.branch(branch, &commit, false).unwrap();
+    }
+    path
+}
+
+#[test]
+fn branch_lists_local_branches_per_repo_and_highlights_head() {
+    let fixture = Fixture::new();
+    create_repo_with_branches(&fixture.0, "beta", &["feature", "dev"]);
+    create_repo_with_branches(&fixture.0, "alpha", &[]);
+    // Repo with no commits yet has no local branches.
+    git2::Repository::init(fixture.0.join("empty")).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_repo-set"))
+        .current_dir(&fixture.0)
+        .arg("branch")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(stdout, "alpha: main\nbeta: dev feature main\nempty:\n");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_repo-set"))
+        .current_dir(&fixture.0)
+        .env("CLICOLOR_FORCE", "1")
+        .env_remove("NO_COLOR")
+        .arg("branch")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout,
+        "\x1b[1malpha\x1b[0m: \x1b[32mmain\x1b[0m\n\x1b[1mbeta\x1b[0m: dev feature \x1b[32mmain\x1b[0m\n\x1b[1mempty\x1b[0m:\n"
+    );
+}
+
+#[test]
+fn branch_handles_detached_head() {
+    let fixture = Fixture::new();
+    let path = create_repo_with_branches(&fixture.0, "repo", &["topic"]);
+    let repo = git2::Repository::open(&path).unwrap();
+    let head_oid = repo.head().unwrap().target().unwrap();
+    repo.set_head_detached(head_oid).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_repo-set"))
+        .current_dir(&fixture.0)
+        .env("CLICOLOR_FORCE", "1")
+        .env_remove("NO_COLOR")
+        .arg("branch")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(stdout, "\x1b[1mrepo\x1b[0m: main topic\n");
+}
+
+#[test]
+fn branch_show_current_prints_only_checked_out_branch() {
+    let fixture = Fixture::new();
+    create_repo_with_branches(&fixture.0, "alpha", &["dev"]);
+    let beta_path = create_repo_with_branches(&fixture.0, "beta", &["feature/demo", "other"]);
+    let beta = git2::Repository::open(&beta_path).unwrap();
+    beta.set_head("refs/heads/feature/demo").unwrap();
+
+    let zeta_path = create_repo_with_branches(&fixture.0, "zeta", &["dev"]);
+    let zeta = git2::Repository::open(&zeta_path).unwrap();
+    zeta.set_head("refs/heads/dev").unwrap();
+
+    let detached_path = create_repo_with_branches(&fixture.0, "detached", &["topic"]);
+    let detached = git2::Repository::open(&detached_path).unwrap();
+    let head_oid = detached.head().unwrap().target().unwrap();
+    detached.set_head_detached(head_oid).unwrap();
+
+    // Unborn branch still has HEAD pointing at refs/heads/main.
+    let mut opts = git2::RepositoryInitOptions::new();
+    opts.initial_head("main");
+    git2::Repository::init_opts(fixture.0.join("empty"), &opts).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_repo-set"))
+        .current_dir(&fixture.0)
+        .args(["branch", "--show-current"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout,
+        "detached:\nzeta: dev\nbeta: feature/demo\nalpha: main\nempty: main\n"
+    );
+
+    let output = Command::new(env!("CARGO_BIN_EXE_repo-set"))
+        .current_dir(&fixture.0)
+        .env("CLICOLOR_FORCE", "1")
+        .env_remove("NO_COLOR")
+        .args(["branch", "--show-current"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        stdout,
+        "\x1b[1mdetached\x1b[0m:\n\x1b[1mzeta\x1b[0m: \x1b[32mdev\x1b[0m\n\x1b[1mbeta\x1b[0m: \x1b[32mfeature/demo\x1b[0m\n\x1b[1malpha\x1b[0m: \x1b[32mmain\x1b[0m\n\x1b[1mempty\x1b[0m: \x1b[32mmain\x1b[0m\n"
+    );
+}

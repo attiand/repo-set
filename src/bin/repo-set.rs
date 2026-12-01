@@ -99,6 +99,13 @@ enum Commands {
     /// List local repositories with an unclean working tree (git status --short)
     #[clap(alias = "s")]
     Status,
+    /// List branches for each local repository
+    #[clap(alias = "b")]
+    Branch {
+        /// Show only the current branch
+        #[arg(long, default_value_t = false)]
+        show_current: bool,
+    },
     /// Reset all local repositories, discarding local changes
     #[clap(alias = "r")]
     Reset {
@@ -366,6 +373,10 @@ fn run(cli: &Cli) -> Result<()> {
             consumer.join().unwrap()?;
         }
         Commands::Status => status::dirty(&local, &cli.root)?,
+        Commands::Branch { show_current: true } => status::current_branches(&local, &cli.root)?,
+        Commands::Branch {
+            show_current: false,
+        } => status::branches(&local, &cli.root)?,
         Commands::Reset { hard: _, commit } => {
             let local_repos = local.repos(&cli.root)?;
 
@@ -619,5 +630,23 @@ mod tests {
                 mode: Some(ListType::Superfluous)
             }
         ));
+    }
+
+    #[test]
+    fn branch_command_parses_with_alias() {
+        for arg in ["branch", "b"] {
+            let cli = Cli::try_parse_from(["repo-set", arg]).unwrap();
+            assert!(matches!(
+                cli.command,
+                Commands::Branch {
+                    show_current: false
+                }
+            ));
+            let cli = Cli::try_parse_from(["repo-set", arg, "--show-current"]).unwrap();
+            assert!(matches!(
+                cli.command,
+                Commands::Branch { show_current: true }
+            ));
+        }
     }
 }

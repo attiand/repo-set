@@ -10,6 +10,13 @@ pub struct FileStatus {
     pub path: String,
 }
 
+/// A local git branch and whether it is currently checked out.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Branch {
+    pub name: String,
+    pub is_head: bool,
+}
+
 /// Operates on the local repo set, optionally logging debug output to `debug.log`.
 pub struct Local<'a> {
     repository_filter: &'a RepositoryFilter,
@@ -250,6 +257,37 @@ impl<'a> Local<'a> {
         }
 
         Ok(entries)
+    }
+
+    /// List local branches of the repository at `dst`, sorted by name.
+    pub fn branches(&self, dst: &Path) -> anyhow::Result<Vec<Branch>> {
+        let repo = open_repository(dst)?;
+        let mut branches = Vec::new();
+        for entry in repo.branches(Some(git2::BranchType::Local))? {
+            let (branch, _) = entry?;
+            let name = match branch.name()? {
+                Some(name) => name.to_string(),
+                None => String::from_utf8_lossy(branch.name_bytes()?).into_owned(),
+            };
+            branches.push(Branch {
+                name,
+                is_head: branch.is_head(),
+            });
+        }
+        branches.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(branches)
+    }
+
+    /// Return the name of the currently checked-out branch, or None if HEAD is detached.
+    pub fn current_branch(&self, dst: &Path) -> anyhow::Result<Option<String>> {
+        let repo = open_repository(dst)?;
+        let head = repo.find_reference("HEAD")?;
+        let Some(target) = head.symbolic_target_bytes() else {
+            return Ok(None);
+        };
+        Ok(target
+            .strip_prefix(b"refs/heads/")
+            .map(|name| String::from_utf8_lossy(name).into_owned()))
     }
 }
 

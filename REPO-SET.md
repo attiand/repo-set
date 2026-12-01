@@ -35,6 +35,10 @@ Reset all local repos, only `--hard` mode implemented for now.
 
 Print git status for repos with dirty workspaces.
 
+## branch
+
+List branches for each repo. Use `--show-current` to print only the current branch.
+
 ## clean
 
 List or remove untracked files from the working tree.

@@ -65,6 +65,52 @@ pub fn clean_preview(local: &Local, root: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Print, for every local repo, the repo name followed by its local branches.
+pub fn branches(local: &Local, root: &Path) -> Result<()> {
+    let mut repos = local.repos(root)?;
+    repos.sort();
+    for repo in repos {
+        let branches = local.branches(&root.join(&repo))?;
+        if branches.is_empty() {
+            println!("{}:", style(&repo).bold());
+            continue;
+        }
+        let formatted: Vec<String> = branches
+            .iter()
+            .map(|b| {
+                if b.is_head {
+                    style(&b.name).green().to_string()
+                } else {
+                    b.name.clone()
+                }
+            })
+            .collect();
+        println!("{}: {}", style(&repo).bold(), formatted.join(" "));
+    }
+    Ok(())
+}
+
+/// Print, for every local repo, the repo name followed by its current branch,
+/// sorted by branch name.
+pub fn current_branches(local: &Local, root: &Path) -> Result<()> {
+    let mut entries: Vec<(String, Option<String>)> = local
+        .repos(root)?
+        .into_iter()
+        .map(|repo| {
+            let branch = local.current_branch(&root.join(&repo))?;
+            Ok((repo, branch))
+        })
+        .collect::<Result<_>>()?;
+    entries.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    for (repo, branch) in entries {
+        match branch {
+            Some(branch) => println!("{}: {}", style(&repo).bold(), style(branch).green()),
+            None => println!("{}:", style(&repo).bold()),
+        }
+    }
+    Ok(())
+}
+
 /// Print, on a single space-separated line, local repos that have no remote
 /// together with directories that are not git repos.
 pub fn superfluous(remote: &Remote, local: &Local, root: &Path) -> Result<()> {
