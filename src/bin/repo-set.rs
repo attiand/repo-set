@@ -410,10 +410,24 @@ fn run(cli: &Cli) -> Result<()> {
 
                 let error = match switchable {
                     Ok(false) => None,
-                    Ok(true) => local
-                        .switch(dest.as_path(), branch)
-                        .err()
-                        .map(|e| format!("{e:#}")),
+                    Ok(true) => {
+                        let previous = local.current_branch(dest.as_path()).ok().flatten();
+                        match local.switch(dest.as_path(), branch) {
+                            Ok(true) => {
+                                let from = previous.as_deref().unwrap_or("(detached HEAD)");
+                                sender
+                                    .send(progress::Update::Note {
+                                        slot,
+                                        label: "Switched",
+                                        message: format!("{from} -> {branch}"),
+                                    })
+                                    .unwrap();
+                                None
+                            }
+                            Ok(false) => None,
+                            Err(e) => Some(format!("{e:#}")),
+                        }
+                    }
                     Err(e) => Some(format!("{e:#}")),
                 };
 

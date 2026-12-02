@@ -14,6 +14,14 @@ pub enum Update {
     },
     /// A worker slot finished its current repo, optionally with an error.
     Finish { slot: usize, error: Option<String> },
+    /// Print a permanent line about the repo a worker slot is handling, e.g.
+    /// to report what actually changed. Send it before the slot's `Finish`.
+    #[allow(dead_code)] // this module is shared with remote-repo, which never sends notes
+    Note {
+        slot: usize,
+        label: &'static str,
+        message: String,
+    },
 }
 
 /// Spawn a writer that renders a summary line plus one live line per worker.
@@ -36,7 +44,7 @@ pub fn create_writer(
         let mut height = draw(&term, action, total, done, &slots)?;
 
         for update in receiver {
-            let mut failure = None;
+            let mut permanent = None;
 
             match update {
                 Update::Start { slot, label, repo } => {
@@ -48,15 +56,10 @@ pub fn create_writer(
                     done += 1;
                     if let Some(err) = error {
                         failed += 1;
-                        let repo = slots
-                            .get(slot)
-                            .and_then(|s| s.as_ref())
-                            .map(|(_, repo)| repo.as_str())
-                            .unwrap_or("");
-                        failure = Some(format!(
+                        permanent = Some(format!(
                             "    {} repo:{}: {}",
                             style("Failed").red().bold(),
-                            style(repo).bold(),
+                            style(slot_repo(&slots, slot)).bold(),
                             err
                         ));
                     }
@@ -64,11 +67,23 @@ pub fn create_writer(
                         *s = None;
                     }
                 }
+                Update::Note {
+                    slot,
+                    label,
+                    message,
+                } => {
+                    permanent = Some(format!(
+                        "    {} repo:{}: {}",
+                        style(label).green().bold(),
+                        style(slot_repo(&slots, slot)).bold(),
+                        message
+                    ));
+                }
             }
 
-            // Clear the live block so a permanent failure line lands above it.
+            // Clear the live block so a permanent line lands above it.
             term.clear_last_lines(height)?;
-            if let Some(line) = failure {
+            if let Some(line) = permanent {
                 term.write_line(&line)?;
             }
             height = draw(&term, action, total, done, &slots)?;
@@ -95,6 +110,15 @@ pub fn create_writer(
         term.write_line(&summary)?;
         Ok(())
     })
+}
+
+/// Name of the repo a worker slot is currently handling, or "" if idle.
+fn slot_repo<'a>(slots: &'a [Option<(&'static str, String)>], slot: usize) -> &'a str {
+    slots
+        .get(slot)
+        .and_then(|s| s.as_ref())
+        .map(|(_, repo)| repo.as_str())
+        .unwrap_or("")
 }
 
 /// Render the summary line plus one line per worker slot; returns the block height.
