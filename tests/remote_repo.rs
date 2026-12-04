@@ -321,3 +321,13 @@ fn listing_clone_and_post_clone_failures_are_reported() {
             .contains("post-clone command")
     );
 }
+
+#[test]
+fn clone_quiet_suppresses_stdout_output() {
+    let fixture = Fixture::new(&["false"], &[]);
+    let output = fixture.run(&["-q", "repo-a"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    Repository::open(fixture.root.join("dest/repo-a")).unwrap();
+}

@@ -59,6 +59,10 @@ enum Commands {
         /// Clone all remote repositories allowed by configuration
         #[arg(long, conflicts_with = "repos")]
         all: bool,
+
+        /// Suppress progress output
+        #[arg(short, long)]
+        quiet: bool,
     },
 
     /// List remote repositories allowed by configuration
@@ -135,7 +139,7 @@ fn main() -> Result<()> {
                 println!("{repo}");
             }
         }
-        Commands::Clone { repos, all } => {
+        Commands::Clone { repos, all, quiet } => {
             let configured_url = config.remote_url()?;
             let base_url = &cli.host.as_deref().unwrap_or(&configured_url);
             let remote = remote::Remote::new(
@@ -181,7 +185,16 @@ fn main() -> Result<()> {
 
             let workers = pool::worker_count(cli.threads, repos.len());
             let (sender, receiver) = unbounded::<progress::Update>();
-            let consumer = progress::create_writer(receiver, repos.len(), workers, "Cloning", true);
+            let consumer = progress::create_writer(
+                receiver,
+                repos.len(),
+                workers,
+                "Cloning",
+                progress::Options {
+                    term_progress: true,
+                    quiet,
+                },
+            );
             let failures = Mutex::new(Vec::new());
 
             pool::for_each_io(&repos, cli.threads, |slot, repo| {
@@ -333,5 +346,14 @@ mod tests {
 
         let cli = Cli::try_parse_from(["remote-repo", "clone", "--threads", "2", "--all"]).unwrap();
         assert_eq!(cli.threads, 2);
+    }
+
+    #[test]
+    fn clone_accepts_quiet_option_and_list_rejects_it() {
+        for flag in ["--quiet", "-q"] {
+            let cli = Cli::try_parse_from(["remote-repo", "clone", flag, "--all"]).unwrap();
+            assert!(matches!(cli.command, Commands::Clone { quiet: true, .. }));
+            assert!(Cli::try_parse_from(["remote-repo", "list", flag]).is_err());
+        }
     }
 }

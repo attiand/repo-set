@@ -53,3 +53,4 @@ for a description and examples.
   own; do not restate what the next line does.
 - Verify changes with `cargo build` (and `cargo clippy`) before finishing.
 - Keep documentation short and concise
+- Return ExitCode:FAILURE if a single repo can not perform the specified command.

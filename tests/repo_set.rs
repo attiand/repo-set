@@ -617,3 +617,33 @@ fn switch_protects_conflicting_changes_and_preserves_unrelated_changes() {
         "new-file"
     );
 }
+
+#[test]
+fn quiet_suppresses_stdout_and_reports_failures_to_stderr() {
+    let fixture = Fixture::new();
+    let repo = create_dirty_set(&fixture.0);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_repo-set"))
+        .current_dir(&fixture.0)
+        .args(["reset", "--hard", "-q"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert_eq!(
+        fs::read_to_string(repo.join("tracked")).unwrap(),
+        "original"
+    );
+
+    // Failures still appear on stderr while stdout stays empty.
+    let output = Command::new(env!("CARGO_BIN_EXE_repo-set"))
+        .current_dir(&fixture.0)
+        .args(["reset", "--hard", "--quiet", "nonexistent-rev"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("Failed"), "{stderr}");
+}

@@ -65,7 +65,11 @@ enum Commands {
     Init,
     /// Clone all repositories in the set
     #[clap(alias = "c")]
-    Clone,
+    Clone {
+        /// Suppress progress output
+        #[arg(short, long)]
+        quiet: bool,
+    },
     /// List repositories
     #[clap(alias = "ls")]
     List {
@@ -74,10 +78,18 @@ enum Commands {
     },
     /// Pull all local repositories
     #[clap(alias = "p")]
-    Pull,
+    Pull {
+        /// Suppress progress output
+        #[arg(short, long)]
+        quiet: bool,
+    },
     /// Fetch all local repositories without updating the working tree
     #[clap(alias = "f")]
-    Fetch,
+    Fetch {
+        /// Suppress progress output
+        #[arg(short, long)]
+        quiet: bool,
+    },
     /// Push local repositories that are ahead of their tracking branch
     Push {
         /// Remote repository name, for example origin
@@ -96,6 +108,10 @@ enum Commands {
         /// Delay between push attempts, for example 10s or 1m
         #[arg(long, value_name = "DURATION", default_value = "0s", value_parser = humantime::parse_duration)]
         sleep: std::time::Duration,
+
+        /// Suppress progress output
+        #[arg(short, long)]
+        quiet: bool,
     },
     /// List local repositories with an unclean working tree (git status --short)
     #[clap(alias = "s")]
@@ -112,6 +128,10 @@ enum Commands {
         /// Branch name to switch to
         #[arg(value_name = "BRANCH")]
         branch: String,
+
+        /// Suppress progress output
+        #[arg(short, long)]
+        quiet: bool,
     },
     /// Reset all local repositories, discarding local changes
     #[clap(alias = "r")]
@@ -123,6 +143,10 @@ enum Commands {
         /// Commit or revspec to reset to (for example origin/master); defaults to HEAD
         #[arg(value_name = "COMMIT")]
         commit: Option<String>,
+
+        /// Suppress progress output
+        #[arg(short, long)]
+        quiet: bool,
     },
     /// Remove untracked files and directories from all local repositories
     Clean {
@@ -136,12 +160,20 @@ enum Commands {
         /// Stage modifications and deletions of tracked files
         #[arg(short, long, required = true)]
         update: bool,
+
+        /// Suppress progress output
+        #[arg(short, long)]
+        quiet: bool,
     },
     /// Commit staged changes in all local repositories
     Commit {
         /// Commit message
         #[arg(short, long, required = true, value_name = "MESSAGE")]
         message: String,
+
+        /// Suppress progress output
+        #[arg(short, long)]
+        quiet: bool,
     },
     /// Generate shell completion script
     #[clap(alias = "comp")]
@@ -221,13 +253,22 @@ fn run(cli: &Cli) -> Result<usize> {
 
     let mut failed = 0;
     match &cli.command {
-        Commands::Clone => {
+        Commands::Clone { quiet } => {
             let repos = remote.repo_list()?;
 
             let (sender, receiver) = unbounded::<progress::Update>();
 
             let workers = pool::worker_count(cli.threads, repos.len());
-            let consumer = progress::create_writer(receiver, repos.len(), workers, "Cloning", true);
+            let consumer = progress::create_writer(
+                receiver,
+                repos.len(),
+                workers,
+                "Cloning",
+                progress::Options {
+                    term_progress: true,
+                    quiet: *quiet,
+                },
+            );
 
             pool::for_each_io(&repos, cli.threads, |slot, r| {
                 let mut dest = cli.root.clone();
@@ -269,14 +310,22 @@ fn run(cli: &Cli) -> Result<usize> {
             Some(ListType::Superfluous) => status::superfluous(&remote, &local, &cli.root)?,
             None => status::status(&remote, &local, &cli.root)?,
         },
-        Commands::Pull => {
+        Commands::Pull { quiet } => {
             let local_repos = local.repos(&cli.root)?;
 
             let (sender, receiver) = unbounded::<progress::Update>();
 
             let workers = pool::worker_count(cli.threads, local_repos.len());
-            let consumer =
-                progress::create_writer(receiver, local_repos.len(), workers, "Pulling", false);
+            let consumer = progress::create_writer(
+                receiver,
+                local_repos.len(),
+                workers,
+                "Pulling",
+                progress::Options {
+                    quiet: *quiet,
+                    ..Default::default()
+                },
+            );
 
             pool::for_each_io(&local_repos, cli.threads, |slot, r| {
                 let mut dest = cli.root.clone();
@@ -300,14 +349,22 @@ fn run(cli: &Cli) -> Result<usize> {
             drop(sender); // close the channel so the progress writer finishes
             failed += consumer.join().unwrap()?;
         }
-        Commands::Fetch => {
+        Commands::Fetch { quiet } => {
             let local_repos = local.repos(&cli.root)?;
 
             let (sender, receiver) = unbounded::<progress::Update>();
 
             let workers = pool::worker_count(cli.threads, local_repos.len());
-            let consumer =
-                progress::create_writer(receiver, local_repos.len(), workers, "Fetching", false);
+            let consumer = progress::create_writer(
+                receiver,
+                local_repos.len(),
+                workers,
+                "Fetching",
+                progress::Options {
+                    quiet: *quiet,
+                    ..Default::default()
+                },
+            );
 
             pool::for_each_io(&local_repos, cli.threads, |slot, r| {
                 let mut dest = cli.root.clone();
@@ -336,6 +393,7 @@ fn run(cli: &Cli) -> Result<usize> {
             refspec,
             push_option_cmd,
             sleep,
+            quiet,
         } => {
             let local_repos = local.repos(&cli.root)?;
 
@@ -345,8 +403,16 @@ fn run(cli: &Cli) -> Result<usize> {
 
             let (sender, receiver) = unbounded::<progress::Update>();
 
-            let consumer =
-                progress::create_writer(receiver, local_repos.len(), 1, "Pushing", false);
+            let consumer = progress::create_writer(
+                receiver,
+                local_repos.len(),
+                1,
+                "Pushing",
+                progress::Options {
+                    quiet: *quiet,
+                    ..Default::default()
+                },
+            );
 
             let mut pushed = false;
             for r in &local_repos {
@@ -394,14 +460,22 @@ fn run(cli: &Cli) -> Result<usize> {
         Commands::Branch {
             show_current: false,
         } => status::branches(&local, &cli.root)?,
-        Commands::Switch { branch } => {
+        Commands::Switch { branch, quiet } => {
             let local_repos = local.repos(&cli.root)?;
 
             let (sender, receiver) = unbounded::<progress::Update>();
 
             let workers = pool::worker_count(cli.threads, local_repos.len());
-            let consumer =
-                progress::create_writer(receiver, local_repos.len(), workers, "Switching", false);
+            let consumer = progress::create_writer(
+                receiver,
+                local_repos.len(),
+                workers,
+                "Switching",
+                progress::Options {
+                    quiet: *quiet,
+                    ..Default::default()
+                },
+            );
 
             pool::for_each_io(&local_repos, cli.threads, |slot, r| {
                 let mut dest = cli.root.clone();
@@ -450,14 +524,26 @@ fn run(cli: &Cli) -> Result<usize> {
             drop(sender); // close the channel so the progress writer finishes
             failed += consumer.join().unwrap()?;
         }
-        Commands::Reset { hard: _, commit } => {
+        Commands::Reset {
+            hard: _,
+            commit,
+            quiet,
+        } => {
             let local_repos = local.repos(&cli.root)?;
 
             let (sender, receiver) = unbounded::<progress::Update>();
 
             let workers = pool::worker_count(cli.threads, local_repos.len());
-            let consumer =
-                progress::create_writer(receiver, local_repos.len(), workers, "Resetting", false);
+            let consumer = progress::create_writer(
+                receiver,
+                local_repos.len(),
+                workers,
+                "Resetting",
+                progress::Options {
+                    quiet: *quiet,
+                    ..Default::default()
+                },
+            );
 
             pool::for_each_io(&local_repos, cli.threads, |slot, r| {
                 let mut dest = cli.root.clone();
@@ -491,8 +577,13 @@ fn run(cli: &Cli) -> Result<usize> {
             let (sender, receiver) = unbounded::<progress::Update>();
 
             let workers = pool::worker_count(cli.threads, local_repos.len());
-            let consumer =
-                progress::create_writer(receiver, local_repos.len(), workers, "Cleaning", false);
+            let consumer = progress::create_writer(
+                receiver,
+                local_repos.len(),
+                workers,
+                "Cleaning",
+                progress::Options::default(),
+            );
 
             pool::for_each_io(&local_repos, cli.threads, |slot, r| {
                 let mut dest = cli.root.clone();
@@ -516,14 +607,22 @@ fn run(cli: &Cli) -> Result<usize> {
             drop(sender); // close the channel so the progress writer finishes
             failed += consumer.join().unwrap()?;
         }
-        Commands::Stage { update: _ } => {
+        Commands::Stage { update: _, quiet } => {
             let local_repos = local.repos(&cli.root)?;
 
             let (sender, receiver) = unbounded::<progress::Update>();
 
             let workers = pool::worker_count(cli.threads, local_repos.len());
-            let consumer =
-                progress::create_writer(receiver, local_repos.len(), workers, "Staging", false);
+            let consumer = progress::create_writer(
+                receiver,
+                local_repos.len(),
+                workers,
+                "Staging",
+                progress::Options {
+                    quiet: *quiet,
+                    ..Default::default()
+                },
+            );
 
             pool::for_each_io(&local_repos, cli.threads, |slot, r| {
                 let mut dest = cli.root.clone();
@@ -558,14 +657,22 @@ fn run(cli: &Cli) -> Result<usize> {
             drop(sender); // close the channel so the progress writer finishes
             failed += consumer.join().unwrap()?;
         }
-        Commands::Commit { message } => {
+        Commands::Commit { message, quiet } => {
             let local_repos = local.repos(&cli.root)?;
 
             let (sender, receiver) = unbounded::<progress::Update>();
 
             let workers = pool::worker_count(cli.threads, local_repos.len());
-            let consumer =
-                progress::create_writer(receiver, local_repos.len(), workers, "Committing", false);
+            let consumer = progress::create_writer(
+                receiver,
+                local_repos.len(),
+                workers,
+                "Committing",
+                progress::Options {
+                    quiet: *quiet,
+                    ..Default::default()
+                },
+            );
 
             pool::for_each_io(&local_repos, cli.threads, |slot, r| {
                 let mut dest = cli.root.clone();
@@ -616,7 +723,7 @@ mod tests {
     #[test]
     fn clone_command_accepts_no_repository_arguments() {
         let cli = Cli::try_parse_from(["repo-set", "clone"]).unwrap();
-        assert!(matches!(cli.command, Commands::Clone));
+        assert!(matches!(cli.command, Commands::Clone { quiet: false }));
     }
 
     #[test]
@@ -649,11 +756,13 @@ mod tests {
                 refspec,
                 push_option_cmd,
                 sleep,
+                quiet,
             } => {
                 assert_eq!(repository, "origin");
                 assert_eq!(refspec, "HEAD:refs/for/master");
                 assert_eq!(push_option_cmd, ["m=#AS"]);
                 assert!(sleep.is_zero());
+                assert!(!quiet);
             }
             _ => panic!("expected push command"),
         }
@@ -729,8 +838,69 @@ mod tests {
         assert!(Cli::try_parse_from(["repo-set", "switch"]).is_err());
         let cli = Cli::try_parse_from(["repo-set", "switch", "feature/demo"]).unwrap();
         match cli.command {
-            Commands::Switch { branch } => assert_eq!(branch, "feature/demo"),
+            Commands::Switch { branch, quiet } => {
+                assert_eq!(branch, "feature/demo");
+                assert!(!quiet);
+            }
             _ => panic!("expected switch command"),
+        }
+    }
+
+    #[test]
+    fn quiet_option_parses_for_supported_subcommands() {
+        for flag in ["--quiet", "-q"] {
+            assert!(matches!(
+                Cli::try_parse_from(["repo-set", "clone", flag])
+                    .unwrap()
+                    .command,
+                Commands::Clone { quiet: true }
+            ));
+            assert!(matches!(
+                Cli::try_parse_from(["repo-set", "pull", flag])
+                    .unwrap()
+                    .command,
+                Commands::Pull { quiet: true }
+            ));
+            assert!(matches!(
+                Cli::try_parse_from(["repo-set", "fetch", flag])
+                    .unwrap()
+                    .command,
+                Commands::Fetch { quiet: true }
+            ));
+            assert!(matches!(
+                Cli::try_parse_from(["repo-set", "push", flag, "origin", "HEAD:refs/heads/main"])
+                    .unwrap()
+                    .command,
+                Commands::Push { quiet: true, .. }
+            ));
+            assert!(matches!(
+                Cli::try_parse_from(["repo-set", "switch", flag, "main"])
+                    .unwrap()
+                    .command,
+                Commands::Switch { quiet: true, .. }
+            ));
+            assert!(matches!(
+                Cli::try_parse_from(["repo-set", "reset", "--hard", flag])
+                    .unwrap()
+                    .command,
+                Commands::Reset { quiet: true, .. }
+            ));
+            assert!(matches!(
+                Cli::try_parse_from(["repo-set", "stage", "-u", flag])
+                    .unwrap()
+                    .command,
+                Commands::Stage { quiet: true, .. }
+            ));
+            assert!(matches!(
+                Cli::try_parse_from(["repo-set", "commit", "-m", "msg", flag])
+                    .unwrap()
+                    .command,
+                Commands::Commit { quiet: true, .. }
+            ));
+            assert!(Cli::try_parse_from(["repo-set", "status", flag]).is_err());
+            assert!(Cli::try_parse_from(["repo-set", "branch", flag]).is_err());
+            assert!(Cli::try_parse_from(["repo-set", "list", flag]).is_err());
+            assert!(Cli::try_parse_from(["repo-set", "clean", flag]).is_err());
         }
     }
 }
