@@ -21,6 +21,7 @@ use crossbeam_channel::unbounded;
 use repo_set::config;
 use repo_set::remote;
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 /// Manage a set of git repositories
 #[derive(Parser)]
@@ -151,7 +152,7 @@ enum Commands {
     },
 }
 
-fn main() -> Result<()> {
+fn main() -> Result<ExitCode> {
     let mut cli = Cli::parse();
 
     if let Commands::Init = &cli.command {
@@ -160,28 +161,35 @@ fn main() -> Result<()> {
             "Created {}. Edit the remote settings before use.",
             path.display()
         );
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
 
     if let Commands::Completion { shell } = &cli.command {
         let mut cmd = Cli::command();
         let name = cmd.get_name().to_string();
         generate(*shell, &mut cmd, name, &mut std::io::stdout());
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
 
+    let mut failed = 0;
     if let Some(roots) = collection_config::roots(&cli.root)? {
         for root in roots {
             cli.root = root;
-            run(&cli)?;
+            failed += run(&cli)?;
         }
     } else {
-        run(&cli)?;
+        failed += run(&cli)?;
     }
-    Ok(())
+
+    Ok(if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
-fn run(cli: &Cli) -> Result<()> {
+/// Run the command for one repo set; returns the number of repositories that failed.
+fn run(cli: &Cli) -> Result<usize> {
     let repo_set_config = repo_set_config::RepoSetConfig::new(&cli.root)?;
     let config = &repo_set_config.common;
     let remote_list_cmd = config.remote_list_cmd()?;
@@ -211,6 +219,7 @@ fn run(cli: &Cli) -> Result<()> {
         )?;
     }
 
+    let mut failed = 0;
     match &cli.command {
         Commands::Clone => {
             let repos = remote.repo_list()?;
@@ -251,7 +260,7 @@ fn run(cli: &Cli) -> Result<()> {
             });
 
             drop(sender); // close the channel so the progress writer finishes
-            consumer.join().unwrap()?;
+            failed += consumer.join().unwrap()?;
         }
         Commands::List { mode } => match mode {
             Some(ListType::Remote) => status::remote(&remote)?,
@@ -289,7 +298,7 @@ fn run(cli: &Cli) -> Result<()> {
             });
 
             drop(sender); // close the channel so the progress writer finishes
-            consumer.join().unwrap()?;
+            failed += consumer.join().unwrap()?;
         }
         Commands::Fetch => {
             let local_repos = local.repos(&cli.root)?;
@@ -320,7 +329,7 @@ fn run(cli: &Cli) -> Result<()> {
             });
 
             drop(sender); // close the channel so the progress writer finishes
-            consumer.join().unwrap()?;
+            failed += consumer.join().unwrap()?;
         }
         Commands::Push {
             repository,
@@ -378,7 +387,7 @@ fn run(cli: &Cli) -> Result<()> {
             }
 
             drop(sender); // close the channel so the progress writer finishes
-            consumer.join().unwrap()?;
+            failed += consumer.join().unwrap()?;
         }
         Commands::Status => status::dirty(&local, &cli.root)?,
         Commands::Branch { show_current: true } => status::current_branches(&local, &cli.root)?,
@@ -439,7 +448,7 @@ fn run(cli: &Cli) -> Result<()> {
             });
 
             drop(sender); // close the channel so the progress writer finishes
-            consumer.join().unwrap()?;
+            failed += consumer.join().unwrap()?;
         }
         Commands::Reset { hard: _, commit } => {
             let local_repos = local.repos(&cli.root)?;
@@ -473,7 +482,7 @@ fn run(cli: &Cli) -> Result<()> {
             });
 
             drop(sender); // close the channel so the progress writer finishes
-            consumer.join().unwrap()?;
+            failed += consumer.join().unwrap()?;
         }
         Commands::Clean { force } if !*force => status::clean_preview(&local, &cli.root)?,
         Commands::Clean { .. } => {
@@ -505,7 +514,7 @@ fn run(cli: &Cli) -> Result<()> {
             });
 
             drop(sender); // close the channel so the progress writer finishes
-            consumer.join().unwrap()?;
+            failed += consumer.join().unwrap()?;
         }
         Commands::Stage { update: _ } => {
             let local_repos = local.repos(&cli.root)?;
@@ -547,7 +556,7 @@ fn run(cli: &Cli) -> Result<()> {
             });
 
             drop(sender); // close the channel so the progress writer finishes
-            consumer.join().unwrap()?;
+            failed += consumer.join().unwrap()?;
         }
         Commands::Commit { message } => {
             let local_repos = local.repos(&cli.root)?;
@@ -589,14 +598,14 @@ fn run(cli: &Cli) -> Result<()> {
             });
 
             drop(sender); // close the channel so the progress writer finishes
-            consumer.join().unwrap()?;
+            failed += consumer.join().unwrap()?;
         }
         Commands::Init | Commands::Completion { .. } => {
             unreachable!("handled before loading config")
         }
     }
 
-    Ok(())
+    Ok(failed)
 }
 
 #[cfg(test)]

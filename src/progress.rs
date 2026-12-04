@@ -28,15 +28,16 @@ pub enum Update {
 /// Spawn a writer that renders a summary line plus one live line per worker.
 /// Failures are printed as permanent lines above the live block. When
 /// `term_progress` is true and the terminal supports OSC 9;4, terminal progress
-/// bar sequences are emitted alongside the text output.
+/// bar sequences are emitted alongside the text output. The writer returns the
+/// number of repositories that finished with an error.
 pub fn create_writer(
     receiver: Receiver<Update>,
     total: usize,
     workers: usize,
     action: &'static str,
     term_progress: bool,
-) -> JoinHandle<io::Result<()>> {
-    thread::spawn(move || -> io::Result<()> {
+) -> JoinHandle<io::Result<usize>> {
+    thread::spawn(move || -> io::Result<usize> {
         let mut term = Term::stdout();
         let emit_progress = term_progress && total > 0 && supports_term_progress(term.is_term());
         term.hide_cursor()?;
@@ -124,7 +125,7 @@ pub fn create_writer(
             )
         };
         term.write_line(&summary)?;
-        Ok(())
+        Ok(failed)
     })
 }
 

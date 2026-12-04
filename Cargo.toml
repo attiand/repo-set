@@ -17,9 +17,3 @@ serde = { version ="1.0.229", features = ["derive"]}
 clap_complete = { version = "4.6.12", features = ["unstable-dynamic"] }
 anstyle-progress = "0.1.6"
 
-# On Windows libssh2 defaults to the WinCNG backend, which lacks ssh-ed25519 (and
-# ECDSA) host keys. libgit2 restricts host key methods to the types found in
-# known_hosts, so an ed25519 entry fails with "failed to set hostkey preference".
-# Use a statically linked, vendored OpenSSL instead.
-[target.'cfg(windows)'.dependencies]
-libssh2-sys = { version = "0.3.4", features = ["openssl-on-win32", "vendored-openssl"] }

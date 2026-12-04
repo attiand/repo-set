@@ -591,7 +591,7 @@ fn switch_protects_conflicting_changes_and_preserves_unrelated_changes() {
         .args(["switch", "feature"])
         .output()
         .unwrap();
-    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains("Failed"), "{stdout}");
     assert!(stdout.contains("conflict"), "{stdout}");
